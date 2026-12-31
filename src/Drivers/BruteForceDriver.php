@@ -26,7 +26,7 @@ class BruteForceDriver implements VectorIndexDriver
                 'attribute' => $attribute,
             ],
             [
-                'vector' => json_encode($vector),
+                'vector' => json_encode(array_map(static fn(float $number): float => round($number, 6), $vector)),
             ]
         );
     }
@@ -58,34 +58,30 @@ class BruteForceDriver implements VectorIndexDriver
      */
     public function search(string $modelClass, string $attribute, array $queryVector, int $limit): array
     {
-        $candidates = $this->allVectorsFor($modelClass, $attribute);
-
-        if (empty($candidates)) {
-            return [];
-        }
-
-        return array_map('strval', Vector::rank($candidates, $queryVector, $limit));
+        return array_map('strval', array_keys($this->nearest($modelClass, $attribute, $queryVector, $limit)));
     }
 
     /**
-     * Load every stored vector for a model class and attribute, keyed by the owning record's id
+     * Get the ids of the closest matches with their cosine similarity, the most similar first
      *
      * @param string $modelClass
      * @param string $attribute
-     * @return array<string, array<int, float>>
+     * @param array<int, float> $queryVector
+     * @param int $limit
+     * @return array<int|string, float>
      */
-    protected function allVectorsFor(string $modelClass, string $attribute): array
+    public function nearest(string $modelClass, string $attribute, array $queryVector, int $limit): array
     {
-        $rows = Embedding::where('embeddable_type', $modelClass)
+        $scores = [];
+
+        Embedding::where('embeddable_type', $modelClass)
             ->where('attribute', $attribute)
-            ->get();
+            ->cursor(function ($row) use (&$scores, $queryVector): void {
+                $scores[$row->embeddable_id] = Vector::cosineSimilarity($queryVector, json_decode($row->vector, true) ?? []);
+            });
 
-        $vectors = [];
+        arsort($scores);
 
-        foreach ($rows as $row) {
-            $vectors[$row->embeddable_id] = json_decode($row->vector, true) ?? [];
-        }
-
-        return $vectors;
+        return array_slice($scores, 0, $limit, true);
     }
 }

@@ -104,6 +104,20 @@ class RedisDriver implements VectorIndexDriver
      */
     public function search(string $modelClass, string $attribute, array $queryVector, int $limit): array
     {
+        return array_map('strval', array_keys($this->nearest($modelClass, $attribute, $queryVector, $limit)));
+    }
+
+    /**
+     * Get the ids of the closest matches with their cosine similarity, the most similar first
+     *
+     * @param string $modelClass
+     * @param string $attribute
+     * @param array<int, float> $queryVector
+     * @param int $limit
+     * @return array<int|string, float>
+     */
+    public function nearest(string $modelClass, string $attribute, array $queryVector, int $limit): array
+    {
         $this->ensureIndex(count($queryVector));
 
         try {
@@ -118,7 +132,7 @@ class RedisDriver implements VectorIndexDriver
             $result = $this->runSearch($modelClass, $attribute, $queryVector, $limit);
         }
 
-        return $this->parseSearchResults($result);
+        return $this->parseScores($result);
     }
 
     /**
@@ -133,10 +147,11 @@ class RedisDriver implements VectorIndexDriver
     private function runSearch(string $modelClass, string $attribute, array $queryVector, int $limit): array
     {
         $query = sprintf(
-            '(@embeddable_type:{%s} @attribute:{%s})=>[KNN %d @vector $vec AS score]',
+            '(@embeddable_type:{%s} @attribute:{%s})=>[KNN %d @vector $vec EF_RUNTIME %d AS score]',
             $this->escapeTag($modelClass),
             $this->escapeTag($attribute),
             $limit,
+            max(100, $limit * 2),
         );
 
         return $this->client->executeCommand(RawCommand::create(
@@ -150,8 +165,12 @@ class RedisDriver implements VectorIndexDriver
             'SORTBY',
             'score',
             'RETURN',
-            '1',
+            '2',
             'embeddable_id',
+            'score',
+            'LIMIT',
+            '0',
+            (string) $limit,
             'DIALECT',
             '2',
         ));
@@ -168,33 +187,33 @@ class RedisDriver implements VectorIndexDriver
     {
         $message = strtolower($e->getMessage());
 
-        return str_contains($message, 'no such index') || str_contains($message, 'unknown index name');
+        return array_any(
+            ['no such index', 'unknown index name', 'index not found'],
+            static fn(string $text): bool => str_contains($message, $text)
+        );
     }
 
     /**
      * FT.SEARCH replies as [count, key1, fields1, key2, fields2, ...] where
-     * each "fields" entry is itself a flat [name, value, ...] list.
+     * each "fields" entry is itself a flat [name, value, ...] list, and the
+     * score is a cosine distance, so 0 is the same direction.
      *
      * @param array<int, mixed> $result
-     * @return list<string>
+     * @return array<int|string, float>
      */
-    protected function parseSearchResults(array $result): array
+    protected function parseScores(array $result): array
     {
-        $ids = [];
-        $total = array_shift($result) ?? 0;
+        $scores = [];
 
-        for ($i = 0; $i < (int) $total && !empty($result); $i++) {
-            array_shift($result); // the Redis key itself, unused
-            $fields = array_shift($result) ?? [];
+        foreach (array_chunk(array_slice($result, 1), 2) as [, $fields]) {
+            $values = array_column(array_chunk((array) $fields, 2), 1, 0);
 
-            for ($f = 0; $f < count($fields); $f += 2) {
-                if (($fields[$f] ?? null) === 'embeddable_id') {
-                    $ids[] = (string) $fields[$f + 1];
-                }
+            if (isset($values['embeddable_id'])) {
+                $scores[(string) $values['embeddable_id']] = 1 - (float) ($values['score'] ?? 1);
             }
         }
 
-        return $ids;
+        return $scores;
     }
 
     /**

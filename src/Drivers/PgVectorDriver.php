@@ -57,21 +57,40 @@ class PgVectorDriver implements VectorIndexDriver
      */
     public function search(string $modelClass, string $attribute, array $queryVector, int $limit): array
     {
-        $rows = DB::connection($this->connection())->query(
-            'SELECT embeddable_id FROM embedding_vectors
+        return array_map('strval', array_keys($this->nearest($modelClass, $attribute, $queryVector, $limit)));
+    }
+
+    /**
+     * Get the ids of the closest matches with their cosine similarity, the most similar first
+     *
+     * @param string $modelClass
+     * @param string $attribute
+     * @param array<int, float> $queryVector
+     * @param int $limit
+     * @return array<int|string, float>
+     */
+    public function nearest(string $modelClass, string $attribute, array $queryVector, int $limit): array
+    {
+        $connection = DB::connection($this->connection());
+        $vector = $this->toVectorLiteral($queryVector);
+
+        $connection->query("SELECT set_config('hnsw.ef_search', ?, false)", [(string) min(1000, max(40, $limit))]);
+
+        $rows = $connection->query(
+            'SELECT embeddable_id, 1 - (vector <=> ?::vector) AS score FROM embedding_vectors
              WHERE embeddable_type = ? AND attribute = ?
              ORDER BY vector <=> ?::vector
              LIMIT ?',
-            [$modelClass, $attribute, $this->toVectorLiteral($queryVector), $limit]
+            [$vector, $modelClass, $attribute, $vector, $limit]
         );
 
-        $ids = [];
+        $scores = [];
 
         foreach ($rows as $row) {
-            $ids[] = (string) $row->embeddable_id;
+            $scores[(string) $row->embeddable_id] = (float) $row->score;
         }
 
-        return $ids;
+        return $scores;
     }
 
     /**

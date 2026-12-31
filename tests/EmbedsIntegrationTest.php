@@ -9,6 +9,7 @@ use Phaseolies\DI\Container;
 use Phaseolies\Http\Request;
 use Phaseolies\Support\LoggerService;
 use Phaseolies\Support\UrlGenerator;
+use Doppar\Embeds\Drivers\BruteForceDriver;
 use Doppar\Embeds\Embedding;
 use Doppar\Embeds\Tests\Support\TestContainer;
 use Doppar\Embeds\Tests\Support\Models\TestProduct;
@@ -60,6 +61,21 @@ class EmbedsIntegrationTest extends TestCase
 
         $this->assertIsArray($vector);
         $this->assertCount(384, $vector);
+    }
+
+    public function testNearestReturnsTheSimilarityOfTheClosestMatches(): void
+    {
+        $driver = new BruteForceDriver();
+        $driver->index(TestProduct::class, 'name', 7, [1.0, 0.0]);
+        $driver->index(TestProduct::class, 'name', 'sku-8', [1.0, 1.0]);
+        $driver->index(TestProduct::class, 'name', 9, [0.0, 1.0]);
+
+        $scores = $driver->nearest(TestProduct::class, 'name', [1.0, 0.0], 2);
+
+        $this->assertSame([7, 'sku-8'], array_keys($scores));
+        $this->assertEqualsWithDelta([1.0, 0.7071], array_values($scores), 0.0001);
+        $this->assertSame(['7', 'sku-8'], $driver->search(TestProduct::class, 'name', [1.0, 0.0], 2));
+        $this->assertSame([], $driver->nearest(TestProduct::class, 'description', [1.0, 0.0], 2));
     }
 
     public function testClearingAnEmbeddedPropertyRemovesTheStoredVector(): void
