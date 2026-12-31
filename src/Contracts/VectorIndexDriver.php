@@ -41,4 +41,15 @@ interface VectorIndexDriver
      * @return list<string> Ranked embeddable ids, most similar first.
      */
     public function search(string $modelClass, string $attribute, array $queryVector, int $limit): array;
+
+    /**
+     * Find the same records as search(), with how similar each one is.
+     *
+     * @param string $modelClass
+     * @param string $attribute
+     * @param array<int, float> $queryVector
+     * @param int $limit
+     * @return array<int|string, float>
+     */
+    public function nearest(string $modelClass, string $attribute, array $queryVector, int $limit): array;
 }

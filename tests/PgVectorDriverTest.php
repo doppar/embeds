@@ -110,6 +110,28 @@ class PgVectorDriverTest extends TestCase
         $this->assertSame(1, $count);
     }
 
+    public function testNearestReturnsScoresAndIsNotCutShort(): void
+    {
+        $driver = new PgVectorDriver();
+
+        for ($id = 1; $id <= 60; $id++) {
+            $driver->index('App\\Models\\Product', 'description', $id, [1.0, $id / 10, 0.0]);
+        }
+
+        $driver->index('App\\Models\\Post', 'description', 99, [1.0, 0.0, 0.0]);
+
+        $scores = $driver->nearest('App\\Models\\Product', 'description', [1.0, 0.0, 0.0], 50);
+
+        $sorted = $scores;
+        arsort($sorted);
+
+        $this->assertCount(50, $scores);
+        $this->assertSame($sorted, $scores);
+        $this->assertArrayNotHasKey(99, $scores);
+        $this->assertEqualsWithDelta(1 / sqrt(1.01), $scores[1], 0.0001);
+        $this->assertCount(50, $driver->search('App\\Models\\Product', 'description', [1.0, 0.0, 0.0], 50));
+    }
+
     public function testForgetRemovesTheStoredVector(): void
     {
         $driver = new PgVectorDriver();

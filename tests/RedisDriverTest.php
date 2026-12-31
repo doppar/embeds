@@ -48,6 +48,7 @@ class RedisDriverTest extends TestCase
         $this->ready = true;
         $this->dropIndexIfExists();
         $this->flushEmbedsKeys();
+        (new \ReflectionProperty(RedisDriver::class, 'indexEnsured'))->setValue(null, false);
     }
 
     protected function tearDown(): void
@@ -69,6 +70,28 @@ class RedisDriverTest extends TestCase
         $ranked = $driver->search('App\\Models\\Product', 'description', [1.0, 0.0, 0.0], 2);
 
         $this->assertSame(['1', '2'], $ranked);
+    }
+
+    public function testNearestReturnsScoresAndIsNotCutShort(): void
+    {
+        $driver = $this->makeDriver();
+
+        for ($id = 1; $id <= 60; $id++) {
+            $driver->index('App\\Models\\Product', 'description', $id, [1.0, $id / 10, 0.0]);
+        }
+
+        $driver->index('App\\Models\\Post', 'description', 99, [1.0, 0.0, 0.0]);
+
+        $scores = $driver->nearest('App\\Models\\Product', 'description', [1.0, 0.0, 0.0], 50);
+
+        $sorted = $scores;
+        arsort($sorted);
+
+        $this->assertCount(50, $scores);
+        $this->assertSame($sorted, $scores);
+        $this->assertArrayNotHasKey(99, $scores);
+        $this->assertEqualsWithDelta(1 / sqrt(1.01), $scores[1], 0.0001);
+        $this->assertCount(50, $driver->search('App\\Models\\Product', 'description', [1.0, 0.0, 0.0], 50));
     }
 
     public function testForgetRemovesTheStoredVector(): void
